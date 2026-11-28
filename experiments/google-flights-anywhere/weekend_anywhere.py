@@ -10,6 +10,7 @@ import io
 import json
 import re
 import sys
+import time
 from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -139,6 +140,10 @@ CITY_AIRPORT_GROUPS = {
 }
 ONE_WAY_PAIR_OPTION_LIMIT = 24
 EXPLORE_RETRIES = 3
+# server.js kills the search after 420 s; stop starting route-fallback lookups
+# well before that so the results found so far are still returned.
+FALLBACK_BUDGET_SECONDS = 330
+SEARCH_STARTED = time.monotonic()
 
 
 def emit_progress(enabled: bool, message: str) -> None:
@@ -959,7 +964,11 @@ def enrich_results_with_details(
 
     enriched: list[ExploreResult] = []
     candidates = results[: args.detail_limit]
+    deadline = getattr(args, "deadline", None)
     for index, result in enumerate(candidates, start=1):
+        if deadline is not None and time.monotonic() > deadline:
+            emit_progress(args.progress, f"Time budget reached, skipped {len(candidates) - index + 1} route(s)")
+            break
         emit_progress(
             args.progress,
             f"Checking {result.destination} details ({index}/{len(candidates)})",
@@ -1128,12 +1137,14 @@ def run(args: argparse.Namespace) -> dict:
             )
             route_candidates = load_route_source_candidates(
                 args,
-                existing_results=enriched_results,
+                # skip destinations Explore already offered (checked or filtered out)
+                existing_results=[*results, *enriched_results],
             )
             if route_candidates:
                 fallback_args = argparse.Namespace(**vars(args))
                 fallback_args.detail_limit = min(len(route_candidates), args.route_source_detail_limit)
                 fallback_args.options_per_destination = 1
+                fallback_args.deadline = SEARCH_STARTED + FALLBACK_BUDGET_SECONDS
                 fallback_results = enrich_results_with_details(
                     route_candidates,
                     fallback_args,

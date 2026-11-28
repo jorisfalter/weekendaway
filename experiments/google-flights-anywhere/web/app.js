@@ -125,7 +125,7 @@ function formPayload() {
     optionsPerDestination: Number(data.get("optionsPerDestination")),
     routeSource: "adsb",
     routeSourceLimit: 80,
-    routeSourceDetailLimit: 50,
+    routeSourceDetailLimit: 24,
     sort: data.get("sort"),
     limit: Number(data.get("limit")),
   };
