@@ -217,7 +217,8 @@ Conclusions:
 ## Roadmap
 
 1. ~~Feasibility test~~ (done 2026-11-26, see above).
-2. Route table builder as a nightly job: download yesterday, process it,
+2. ~~Route table builder~~ (live 2026-11-28: cron 06:40 UTC, `deploy/adsb-routes-nightly.sh`,
+   data in `/opt/apps/flightsforflaneurs/data/adsb`). Original plan: nightly job: download yesterday, process it,
    delete the raw data, and merge into a rolling 28-day table with last-seen
    dates. Then replace FlightsFrom in `load_route_source_candidates`.
 3. Parallel + cached price lookups, results streamed instantly with the route list.

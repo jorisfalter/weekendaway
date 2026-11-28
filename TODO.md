@@ -6,6 +6,8 @@ Strategy and roadmap: [experiments/google-flights-anywhere/docs/strategy-open-ro
 
 - [x] ADS-B feasibility test (2026-11-26): viable for US/EU/Asia, weak in Africa; needs rolling window
 - [x] Nightly route table job `deploy/adsb-routes-nightly.sh` (rolling 28 days) + `route_sources/adsb.py` replacing FlightsFrom as default fallback (2026-11-28)
+- [ ] Google round-trip search mostly returns a leg-less variant since late Nov 2026; we now rely on two one-way searches (slower). Watch, or patch the decoder
+- [ ] Explore "Oops" got more frequent (2 retries needed in most runs on 2026-11-28)
 - [ ] Show ADS-B route list instantly in the UI (before prices), not only as fallback
 - [ ] City / nearby-airport grouping for destinations (Bath -> Bristol)
 - [ ] Parallel + cached price lookups; show route list instantly
