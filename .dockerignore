@@ -9,3 +9,4 @@ experiments/google-flights-anywhere/results
 experiments/google-flights-anywhere/screenshots
 *.pyc
 *.log
+data

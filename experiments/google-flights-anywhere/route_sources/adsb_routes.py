@@ -6,8 +6,12 @@ Prototype for docs/strategy-open-route-engine.md. Two signals per flight leg:
 * claimed:  callsign -> airport sequence from vradarserver/standing-data (CC0)
 
 Usage:
-  python adsb_routes.py --traces DAY/traces --standing-data standing-data \
-      --output routes.json [--workers 4]
+  python adsb_routes.py build-day --traces DAY/traces --standing-data SD \
+      --date 2026-11-24 --output days/2026-11-24.json.gz
+  python adsb_routes.py merge --days-dir days --standing-data SD \
+      --output routes.json [--window 28]
+
+Nightly wrapper: deploy/adsb-routes-nightly.sh
 
 Input data is ODbL (adsb.lol). A published derived table must stay ODbL.
 """
@@ -50,6 +54,16 @@ def load_airports(standing_data: Path) -> dict[str, dict]:
                     "lon": float(row["Longitude"]),
                 }
     return airports
+
+
+def load_airlines(standing_data: Path) -> dict[str, dict]:
+    airlines = {}
+    for path in (standing_data / "airlines" / "schema-01").rglob("*.csv"):
+        with path.open(encoding="utf-8-sig") as handle:
+            for row in csv.DictReader(handle):
+                if row["ICAO"]:
+                    airlines[row["ICAO"]] = {"name": row["Name"], "iata": row["IATA"] or None}
+    return airlines
 
 
 def load_claimed_routes(standing_data: Path) -> dict[str, list[str]]:
@@ -181,15 +195,7 @@ def resolve_leg(leg: dict, claimed: dict[str, list[str]]) -> tuple[str, str, str
     return None
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--traces", required=True, type=Path)
-    parser.add_argument("--standing-data", required=True, type=Path)
-    parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--legs-output", type=Path)
-    parser.add_argument("--workers", type=int, default=4)
-    args = parser.parse_args()
-
+def build_day(args: argparse.Namespace) -> None:
     airports = load_airports(args.standing_data)
     claimed = load_claimed_routes(args.standing_data)
     grid = build_grid(airports)
@@ -201,7 +207,7 @@ def main() -> None:
             legs.extend(result)
 
     routes: dict[tuple[str, str], dict] = {}
-    stats = Counter()
+    stats = Counter(files=len(files))
     seen_flights: set[tuple] = set()
     for leg in legs:
         resolved = resolve_leg(leg, claimed)
@@ -216,39 +222,134 @@ def main() -> None:
             stats["duplicate"] += 1
             continue
         seen_flights.add(flight_key)
-        stats[confidence] += 1
         if origin not in airports or destination not in airports:
             stats["unknown_airport"] += 1
             continue
+        stats[confidence] += 1
         route = routes.setdefault(
             (origin, destination),
             {
                 "origin": origin,
-                "origin_iata": airports[origin]["iata"],
                 "destination": destination,
-                "destination_iata": airports[destination]["iata"],
                 "flights": 0,
                 "observed": 0,
                 "half_observed": 0,
                 "airlines": Counter(),
-                "last_seen": 0,
             },
         )
         route["flights"] += 1
         route["observed"] += confidence == "observed"
         route["half_observed"] += confidence == "half-observed"
         route["airlines"][leg["airline"]] += 1
-        route["last_seen"] = max(route["last_seen"], leg["end"])
 
     output = []
     for route in routes.values():
         route["airlines"] = dict(route["airlines"].most_common())
         output.append(route)
-    output.sort(key=lambda r: (-r["flights"], r["origin"], r["destination"]))
-    args.output.write_text(json.dumps({"stats": stats, "routes": output}, indent=1))
-    if args.legs_output:
-        args.legs_output.write_text(json.dumps(legs))
-    print(json.dumps({"files": len(files), "routes": len(output), **stats}, indent=1))
+    output.sort(key=lambda r: (r["origin"], r["destination"]))
+    stats["routes"] = len(output)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    tmp = args.output.with_suffix(".tmp")
+    with gzip.open(tmp, "wt") as handle:
+        json.dump({"date": args.date, "stats": stats, "routes": output}, handle)
+    tmp.replace(args.output)
+    print(json.dumps({"date": args.date, **stats}))
+
+
+def merge(args: argparse.Namespace) -> None:
+    """Combine per-day files into one rolling-window route table."""
+    days = []
+    for path in sorted(args.days_dir.glob("*.json.gz")):
+        with gzip.open(path, "rt") as handle:
+            days.append(json.load(handle))
+    if not days:
+        raise SystemExit("no day files")
+    days.sort(key=lambda d: d["date"])
+    days = days[-args.window:]
+    day_count = len(days)
+
+    routes: dict[tuple[str, str], dict] = {}
+    for day in days:
+        for r in day["routes"]:
+            route = routes.setdefault(
+                (r["origin"], r["destination"]),
+                {
+                    "origin": r["origin"],
+                    "destination": r["destination"],
+                    "flights": 0,
+                    "observed": 0,
+                    "half_observed": 0,
+                    "days_seen": 0,
+                    "first_seen": day["date"],
+                    "last_seen": day["date"],
+                    "airlines": Counter(),
+                },
+            )
+            route["flights"] += r["flights"]
+            route["observed"] += r["observed"]
+            route["half_observed"] += r["half_observed"]
+            route["days_seen"] += 1
+            route["last_seen"] = day["date"]
+            route["airlines"].update(r["airlines"])
+
+    airports = load_airports(args.standing_data)
+    airlines = load_airlines(args.standing_data)
+    output, used, used_airlines = [], set(), set()
+    for route in routes.values():
+        evidence = route["observed"] + route["half_observed"]
+        if evidence:
+            route["confidence"] = "confirmed"
+        elif route["days_seen"] >= args.min_claimed_days:
+            # standing-data is ~85 % right; repeated sightings make it credible
+            route["confidence"] = "claimed"
+        else:
+            continue
+        route["weekly_flights"] = round(route["flights"] / day_count * 7, 1)
+        route["airlines"] = dict(route["airlines"].most_common())
+        route["origin_iata"] = airports[route["origin"]]["iata"]
+        route["destination_iata"] = airports[route["destination"]]["iata"]
+        used.update((route["origin"], route["destination"]))
+        used_airlines.update(route["airlines"])
+        output.append(route)
+    output.sort(key=lambda r: (r["origin"], -r["flights"]))
+
+    table = {
+        "generated_at": days[-1]["date"],
+        "window": {"start": days[0]["date"], "end": days[-1]["date"], "days": day_count},
+        "license": "ODbL 1.0. Contains data from adsb.lol (ODbL) and vradarserver/standing-data (CC0).",
+        "airports": {icao: airports[icao] for icao in sorted(used)},
+        "airlines": {code: airlines[code] for code in sorted(used_airlines) if code in airlines},
+        "routes": output,
+    }
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    tmp = args.output.with_suffix(".tmp")
+    tmp.write_text(json.dumps(table, separators=(",", ":")))
+    tmp.replace(args.output)
+    print(json.dumps({"days": day_count, "window": table["window"], "routes": len(output), "airports": len(used)}))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    day = sub.add_parser("build-day", help="one adsb.lol day -> per-day route file")
+    day.add_argument("--traces", required=True, type=Path)
+    day.add_argument("--standing-data", required=True, type=Path)
+    day.add_argument("--date", required=True)
+    day.add_argument("--output", required=True, type=Path)
+    day.add_argument("--workers", type=int, default=2)
+    day.set_defaults(func=build_day)
+
+    mrg = sub.add_parser("merge", help="per-day files -> rolling route table")
+    mrg.add_argument("--days-dir", required=True, type=Path)
+    mrg.add_argument("--standing-data", required=True, type=Path)
+    mrg.add_argument("--output", required=True, type=Path)
+    mrg.add_argument("--window", type=int, default=28)
+    mrg.add_argument("--min-claimed-days", type=int, default=3)
+    mrg.set_defaults(func=merge)
+
+    args = parser.parse_args()
+    args.func(args)
 
 
 if __name__ == "__main__":

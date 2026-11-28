@@ -5,13 +5,16 @@ Strategy and roadmap: [experiments/google-flights-anywhere/docs/strategy-open-ro
 ## Open
 
 - [x] ADS-B feasibility test (2026-11-26): viable for US/EU/Asia, weak in Africa; needs rolling window
-- [ ] Nightly route table job (rolling 28 days, delete raw dumps) replacing FlightsFrom in `load_route_source_candidates`
+- [x] Nightly route table job `deploy/adsb-routes-nightly.sh` (rolling 28 days) + `route_sources/adsb.py` replacing FlightsFrom as default fallback (2026-11-28)
+- [ ] Show ADS-B route list instantly in the UI (before prices), not only as fallback
 - [ ] City / nearby-airport grouping for destinations (Bath -> Bristol)
 - [ ] Parallel + cached price lookups; show route list instantly
 - [ ] Affiliate links instead of Google Flights booking links (pick program: Travelpayouts / Skyscanner / Kiwi)
 - [ ] Hotel affiliate next to weekend results
 - [ ] Price alerts
-- [ ] Publish the route table openly
+- [ ] Publish the route table openly (ODbL, attribution adsb.lol + standing-data)
+- [ ] OpenPrices market-data layer: store every price observation (route, date, price, carrier, ts, source)
+- [ ] Legal opinion (IT law, database right) before first paying data customer
 - [ ] FlightsFrom fallback broken (r.jina.ai returns 403 / bot page). Superseded by the ADS-B route table.
 
 ## Waiting on Joris

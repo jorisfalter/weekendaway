@@ -431,9 +431,9 @@ function requestParams(body) {
     ? body.sort
     : "price";
   const optionsPerDestination = Number(body.optionsPerDestination || 5);
-  const routeSource = ["none", "flightsfrom"].includes(body.routeSource)
+  const routeSource = ["none", "adsb", "flightsfrom"].includes(body.routeSource)
     ? body.routeSource
-    : "flightsfrom";
+    : "adsb";
 
   if (!isDate(departureDate) || !isDate(returnDate)) {
     throw new Error("Departure and return dates are required.");

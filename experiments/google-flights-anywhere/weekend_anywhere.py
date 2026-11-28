@@ -57,7 +57,8 @@ def _build_patched_fetch(url: str):
 _gf_main.fetch_search = _build_patched_fetch("https://www.google.com/travel/flights")
 _gf_main.fetch_booking = _build_patched_fetch("https://www.google.com/travel/flights/booking")
 
-from route_sources.flightsfrom import get_routes
+from route_sources import adsb as adsb_routes
+from route_sources.flightsfrom import get_routes as flightsfrom_routes
 
 
 PRICE_RE = re.compile(r"^([€$£])\s?([\d.,]+)$")
@@ -1012,13 +1013,15 @@ def load_route_source_candidates(
     *,
     existing_results: list[ExploreResult],
 ) -> list[ExploreResult]:
-    if args.route_source != "flightsfrom":
+    sources = {"adsb": (adsb_routes.get_routes, "ADS-B"), "flightsfrom": (flightsfrom_routes, "FlightsFrom")}
+    if args.route_source not in sources:
         return []
+    get_routes, label = sources[args.route_source]
 
     try:
         routes = get_routes(args.origin, limit=args.route_source_limit)
     except Exception as error:
-        emit_progress(args.progress, f"FlightsFrom fallback unavailable: {error}")
+        emit_progress(args.progress, f"{label} fallback unavailable: {error}")
         return []
 
     seen = known_detail_keys(existing_results)
@@ -1044,7 +1047,7 @@ def load_route_source_candidates(
 
     emit_progress(
         args.progress,
-        f"FlightsFrom added {len(candidates)} route candidate(s)",
+        f"{label} added {len(candidates)} route candidate(s)",
     )
     return candidates
 
@@ -1194,7 +1197,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--include-details", action="store_true")
     p.add_argument("--detail-limit", type=int, default=50)
     p.add_argument("--options-per-destination", type=int, default=5)
-    p.add_argument("--route-source", choices=["none", "flightsfrom"], default="none")
+    p.add_argument("--route-source", choices=["none", "adsb", "flightsfrom"], default="none")
     p.add_argument("--route-source-limit", type=int, default=80)
     p.add_argument("--route-source-detail-limit", type=int, default=16)
     p.add_argument("--outbound-after")

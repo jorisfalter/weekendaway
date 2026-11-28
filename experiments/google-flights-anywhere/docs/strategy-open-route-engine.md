@@ -109,6 +109,49 @@ Risk: once we earn money on scraped Google data, Google's terms matter more.
 The more prices come from own sources and affiliate APIs, the sturdier the
 business.
 
+## Data product: "OpenPrices" (decided 2026-11-28)
+
+Long-term goal: a data layer we can sell, not only a consumer site. There are
+three routes. We pick the combination of 1 and 2 and avoid 3. This is not legal
+advice: get an IT-law opinion before selling anything.
+
+1. **Licensed distributor** (the Duffel model): IATA accreditation, NDC or GDS
+   contracts, ATPCO. It is solid, but contracts forbid reselling raw fares.
+   You earn per booking. Use it only through partners.
+2. **Market data** (the fare-intelligence model, e.g. Infare): historical,
+   aggregated fare observations, such as price distribution per route ×
+   departure date × days before departure. Buyers are airport route
+   development teams, tourism boards, researchers, alt-data investors, and
+   travel startups.
+3. **Live scraped-price API** (the SerpApi model): the market exists, but it
+   carries the highest risk.
+   - EU sui generis database right: *CV-Online v Melons*, CJEU 2021.
+   - Contractual scraping bans: *Ryanair v PR Aviation*, CJEU 2015.
+   - Ryanair v Booking: CFAA jury verdict in 2024, overturned in January 2025
+     on the damages threshold only.
+   - Google v SerpApi: filed December 2025 over circumventing SearchGuard.
+     The DMCA claims were dismissed in July 2026, and the case continues.
+
+Product layers:
+
+| Layer | Content | Access | Source |
+| --- | --- | --- | --- |
+| Open routes | Active route table from ADS-B (rolling 28 days) | free, ODbL | adsb.lol + standing-data |
+| Market data API | Historical and aggregated fare observations | paid | airline websites (polite crawling), our own search traffic |
+| Live bookable prices | Real-time offers | via partners | Duffel / affiliate APIs |
+
+Guardrails for anything we sell:
+
+- Never circumvent technical measures (CAPTCHA, Cloudflare challenges, logins).
+  No residential proxy networks of unclear origin.
+- Keep request volume per source low. Respect robots.txt. Do not accept or
+  violate terms of service by creating accounts.
+- Output is delayed and aggregated, never a 1:1 copy of a source database.
+- Do not use Google as a source for the paid product. Small-scale Google use
+  for the hobby site FFF stays as it is for now.
+- Operate as an EU entity. Get a legal opinion on database rights before the
+  first paying customer.
+
 ## Feasibility test (2026-11-26)
 
 Input: one day of adsb.lol data (2026-11-24, 3.6 GB download, 71,616 aircraft)

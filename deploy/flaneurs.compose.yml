@@ -9,6 +9,9 @@ services:
       GOOGLE_FLIGHTS_UI_PORT: 3000
       GOOGLE_FLIGHTS_PYTHON: /app/.venv/bin/python
       GOOGLE_FLIGHTS_BROWSER_CHANNEL: chromium
+    volumes:
+      # ADS-B route table, built on the host by deploy/adsb-routes-nightly.sh
+      - ../data/adsb:/app/data/adsb:ro
     ports:
       - "127.0.0.1:${FLANEURS_HOST_PORT:-8102}:3000"
     restart: unless-stopped

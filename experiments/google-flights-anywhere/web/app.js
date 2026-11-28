@@ -123,7 +123,7 @@ function formPayload() {
     includeDetails: true,
     detailLimit: Number(data.get("limit")),
     optionsPerDestination: Number(data.get("optionsPerDestination")),
-    routeSource: "flightsfrom",
+    routeSource: "adsb",
     routeSourceLimit: 80,
     routeSourceDetailLimit: 50,
     sort: data.get("sort"),

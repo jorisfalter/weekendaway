@@ -141,3 +141,6 @@ dist
 .venv-google-flights/
 experiments/google-flights-anywhere/results/*.json
 experiments/google-flights-anywhere/screenshots/*.png
+
+# ADS-B route pipeline output (deploy/adsb-routes-nightly.sh)
+data/
