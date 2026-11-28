@@ -143,6 +143,9 @@ EXPLORE_RETRIES = 3
 # server.js kills the search after 420 s; stop starting route-fallback lookups
 # well before that so the results found so far are still returned.
 FALLBACK_BUDGET_SECONDS = 330
+# Since late Nov 2026 Google intermittently answers a flight search with a
+# variant holding only itineraries without legs. Asking again usually works.
+EMPTY_VARIANT_RETRIES = 2
 SEARCH_STARTED = time.monotonic()
 
 
@@ -550,7 +553,7 @@ def itinerary_key(itinerary) -> tuple:
             flight.airline,
             flight.flight_number,
         )
-        for flight in itinerary.flights
+        for flight in itinerary.flights or []
     )
 
 
@@ -653,13 +656,16 @@ def get_one_way_pair_options(
     currency: str,
     language: str,
 ) -> list[dict]:
-    response = get_flights_from_filter(
-        one_way_filter,
-        currency=currency,
-        language=language,
-    )
-    if response is None:
-        return []
+    for _attempt in range(EMPTY_VARIANT_RETRIES + 1):
+        response = get_flights_from_filter(
+            one_way_filter,
+            currency=currency,
+            language=language,
+        )
+        if response is None:
+            return []
+        if any(i.flights for i in [*(response.best or []), *(response.other or [])]):
+            break
     if response.other is None and response.best is None:
         return []
 
@@ -667,6 +673,10 @@ def get_one_way_pair_options(
     options: list[dict] = []
     seen: set[tuple] = set()
     for flight in itineraries:
+        # Since late Nov 2026 Google mixes in itineraries without legs; one of
+        # them used to crash the whole lookup for a destination.
+        if not flight.flights:
+            continue
         key = itinerary_key(flight)
         if key in seen:
             continue
@@ -732,15 +742,23 @@ def enrich_result_with_details(
             max_stops=max_stops,
         )
 
-        try:
-            with contextlib.redirect_stdout(io.StringIO()):
-                options = get_round_trip_options(
-                    detail_filter,
-                    currency=currency,
-                    language=language,
-                )
-        except Exception as error:
-            last_error = str(error)
+        options = None
+        for _attempt in range(EMPTY_VARIANT_RETRIES + 1):
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    options = get_round_trip_options(
+                        detail_filter,
+                        currency=currency,
+                        language=language,
+                    )
+                break
+            except TypeError as error:
+                # leg-less response variant: the library iterates None
+                last_error = str(error)
+            except Exception as error:
+                last_error = str(error)
+                return
+        if options is None:
             return
 
         matching_options.extend(
