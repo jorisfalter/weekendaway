@@ -111,12 +111,25 @@ def resilient_get_flights_from_filter(flight_filter, currency="EUR", language="e
     try:
         FLIGHT_CACHE_DIR.mkdir(parents=True, exist_ok=True)
         tmp = cache_path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+        cached = copy.copy(result)
+        cached.raw = None  # the undecoded page data is ~90 % of the size and unused
         with tmp.open("wb") as handle:
-            pickle.dump(result, handle)
+            pickle.dump(cached, handle)
         os.replace(tmp, cache_path)
     except OSError:
         pass
     return result
+
+
+def prune_flight_cache() -> None:
+    cutoff = time.time() - FLIGHT_CACHE_TTL_SECONDS
+    try:
+        for path in FLIGHT_CACHE_DIR.iterdir():
+            with contextlib.suppress(OSError):
+                if path.stat().st_mtime < cutoff:
+                    path.unlink()
+    except OSError:
+        pass
 
 
 _gf_main.get_flights_from_filter = resilient_get_flights_from_filter
@@ -1370,6 +1383,7 @@ def parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     args = parser().parse_args()
+    prune_flight_cache()
     real_stdout = sys.stdout
     # google_flights prints debug noise to stdout from worker threads; the
     # JSON payload must be the only thing on the real stdout.
