@@ -336,6 +336,22 @@ function resultPrice(result) {
   return Number(result.detail_price ?? result.price);
 }
 
+// Real outbound flight time when known; route-table candidates only carry an estimate.
+function resultDuration(result) {
+  return Number(result.outbound_duration_minutes ?? result.duration_minutes);
+}
+
+function withinMaxDuration(result, maxDurationMinutes) {
+  if (!maxDurationMinutes) return true;
+  const duration = resultDuration(result);
+  return Number.isFinite(duration) && duration <= maxDurationMinutes;
+}
+
+function candidateWithCoordinates(candidate) {
+  const firstCode = String(candidate.destination_code || "").split("/")[0];
+  return { ...candidate, coordinates: findAirportCoordinates(firstCode) };
+}
+
 function withinMaxPrice(result, maxPrice) {
   return !maxPrice || resultPrice(result) <= maxPrice;
 }
@@ -387,7 +403,7 @@ function buildScriptArgs(params) {
       "--route-source-limit",
       String(Math.max(10, Math.min(params.routeSourceLimit || 80, 200))),
       "--route-source-detail-limit",
-      String(Math.max(1, Math.min(params.routeSourceDetailLimit || 24, 24)))
+      String(Math.max(1, Math.min(params.routeSourceDetailLimit || 40, 40)))
     );
   }
   if (params.progress) {
@@ -407,6 +423,9 @@ function buildScriptArgs(params) {
   }
   if (params.maxPrice > 0) {
     args.push("--max-price", String(params.maxPrice));
+  }
+  if (params.maxDurationMinutes > 0) {
+    args.push("--max-duration-minutes", String(Math.round(params.maxDurationMinutes)));
   }
 
   return args;
@@ -459,7 +478,7 @@ function requestParams(body) {
     optionsPerDestination: Math.max(1, Math.min(optionsPerDestination, 10)),
     routeSource,
     routeSourceLimit: Number(body.routeSourceLimit || 80),
-    routeSourceDetailLimit: Number(body.routeSourceDetailLimit || 24),
+    routeSourceDetailLimit: Number(body.routeSourceDetailLimit || 40),
     outboundAfter,
     outboundBefore,
     returnAfter,
@@ -470,11 +489,7 @@ function requestParams(body) {
 function finalizePayload(payload, params) {
   let results = payload.results || [];
   if (params.maxDurationMinutes > 0) {
-    results = results.filter(
-      (result) =>
-        Number.isFinite(result.duration_minutes) &&
-        result.duration_minutes <= params.maxDurationMinutes
-    );
+    results = results.filter((result) => withinMaxDuration(result, params.maxDurationMinutes));
   }
   if (params.maxPrice > 0) {
     results = results.filter((result) => withinMaxPrice(result, params.maxPrice));
@@ -603,10 +618,18 @@ app.post("/api/search-stream", (req, res) => {
     lines.forEach((line) => {
       if (line.startsWith("PROGRESS:")) {
         writeEvent({ type: "progress", message: line.slice(9) });
+      } else if (line.startsWith("CANDIDATES:")) {
+        try {
+          const candidates = JSON.parse(line.slice(11)).map(candidateWithCoordinates);
+          writeEvent({ type: "candidates", candidates });
+        } catch (error) {
+          stderr += `Could not parse candidates: ${error.message}\n`;
+        }
       } else if (line.startsWith("RESULT:")) {
         try {
           const result = addResultCoordinates(JSON.parse(line.slice(7)));
           if (!withinMaxPrice(result, params.maxPrice)) return;
+          if (!withinMaxDuration(result, params.maxDurationMinutes)) return;
           writeEvent({
             type: "partial-result",
             result,

@@ -125,7 +125,7 @@ function formPayload() {
     optionsPerDestination: Number(data.get("optionsPerDestination")),
     routeSource: "adsb",
     routeSourceLimit: 80,
-    routeSourceDetailLimit: 24,
+    routeSourceDetailLimit: 40,
     sort: data.get("sort"),
     limit: Number(data.get("limit")),
   };
@@ -661,26 +661,84 @@ function renderMap(payload) {
   else map.once("load", draw);
 }
 
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  })[char]);
+}
+
+function destinationKey(name) {
+  return String(name || "").toLowerCase().replace(/[^a-z]/g, "");
+}
+
+// Route-table candidates that have no priced result yet (shown while loading).
+function pendingCandidates(payload) {
+  if (!payload.loading || !payload.candidates) return [];
+  const pricedNames = new Set();
+  const pricedCodes = new Set();
+  (payload.results || []).forEach((result) => {
+    pricedNames.add(destinationKey(result.destination));
+    [result.destination_airport_code, result.return_airport_code]
+      .filter(Boolean)
+      .forEach((code) => pricedCodes.add(code));
+  });
+  return payload.candidates.filter((candidate) => {
+    if (pricedNames.has(destinationKey(candidate.destination))) return false;
+    const codes = String(candidate.destination_code || "").split("/");
+    return !codes.some((code) => pricedCodes.has(code));
+  });
+}
+
+function pendingCard(candidate) {
+  const card = document.createElement("article");
+  card.className = "result pending";
+  const airlines = (candidate.airlines || []).slice(0, 3).join(" / ");
+  const weekly = candidate.weekly_flights
+    ? `~${Math.round(candidate.weekly_flights)} flights a week`
+    : "";
+  card.innerHTML = `
+    <div>
+      <h3>${escapeHtml(candidate.destination)}</h3>
+      <p class="price pending-price">Checking price…</p>
+    </div>
+    <div class="times">
+      ${airlines ? `<span>${escapeHtml(airlines)}</span>` : ""}
+      ${weekly ? `<span>${weekly}</span>` : ""}
+    </div>
+    <div class="meta">
+      <span>${escapeHtml(String(candidate.destination_code || "").split("/").join(" / "))}</span>
+      <span>Direct</span>
+      ${candidate.duration_minutes ? `<span>≈ ${formatDuration(candidate.duration_minutes)}</span>` : ""}
+    </div>
+  `;
+  return card;
+}
+
 function renderResults(payload) {
   const results = payload.results || [];
-  grid.classList.toggle("empty", results.length === 0);
+  const pending = pendingCandidates(payload);
+  grid.classList.toggle("empty", results.length === 0 && pending.length === 0);
   grid.innerHTML = "";
 
   const originLabel = payload.origin_label || payload.origin;
   eyebrow.textContent = `${originLabel} · ${payload.departure_date} to ${payload.return_date}`;
   title.textContent = payload.loading
-    ? `Hunting exits${results.length ? ` (${results.length} found)` : ""}`
+    ? `Hunting exits${results.length ? ` (${results.length} found)` : ""}${pending.length ? ` · ${pending.length} routes to check` : ""}`
     : `${results.length} escape routes`;
   sourceLink.hidden = !payload.url;
   sourceLink.href = payload.url || "#";
   renderMap(payload);
 
-  if (!results.length && payload.loading) {
+  if (!results.length && payload.loading && !pending.length) {
     grid.innerHTML = "<p>Waiting for the first city that fits the window...</p>";
     return;
   }
 
-  if (!results.length) {
+  if (!results.length && !pending.length) {
     grid.innerHTML = "<p>No clean escape found. Try more stops, more results, or a wider time window.</p>";
     return;
   }
@@ -732,6 +790,7 @@ function renderResults(payload) {
     `;
     fragment.append(card);
   });
+  pending.forEach((candidate) => fragment.append(pendingCard(candidate)));
   grid.append(fragment);
 }
 
@@ -786,6 +845,9 @@ form.addEventListener("submit", async (event) => {
       if (activeSearch?.id !== search.id) return;
       if (event.type === "progress") {
         if (!search.dirty) setStatus(event.message);
+      } else if (event.type === "candidates") {
+        partialPayload.candidates = event.candidates || [];
+        renderResults(partialPayload);
       } else if (event.type === "partial-result") {
         partialPayload.results = payloadWithPartialResult(partialPayload, event.result).results;
         partialPayload.result_count = partialPayload.results.length;

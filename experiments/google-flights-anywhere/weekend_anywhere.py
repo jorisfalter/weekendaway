@@ -6,10 +6,16 @@ from __future__ import annotations
 import argparse
 import copy
 import contextlib
+import hashlib
 import io
+import itertools
 import json
+import os
+import pickle
+import queue
 import re
 import sys
+import threading
 import time
 from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, timedelta
@@ -57,6 +63,64 @@ def _build_patched_fetch(url: str):
 
 _gf_main.fetch_search = _build_patched_fetch("https://www.google.com/travel/flights")
 _gf_main.fetch_booking = _build_patched_fetch("https://www.google.com/travel/flights/booking")
+
+# Since late Nov 2026 Google answers about half of all flight searches with a
+# variant whose itineraries have no legs; asking again usually works. Retry
+# here, at the single choke point the library also uses internally (its
+# round-trip search calls this per outbound), and cache good answers on disk
+# so repeated searches for the same route and dates are instant.
+EMPTY_VARIANT_RETRIES = 3
+FLIGHT_CACHE_DIR = Path(os.environ.get("FFF_FLIGHT_CACHE_DIR", "/tmp/fff-flight-cache"))
+FLIGHT_CACHE_TTL_SECONDS = 3 * 3600
+_uncached_get_flights_from_filter = _gf_main.get_flights_from_filter
+
+
+def _itineraries(result) -> list:
+    return [*(result.best or []), *(result.other or [])]
+
+
+def resilient_get_flights_from_filter(flight_filter, currency="EUR", language="en-GB", **kwargs):
+    key = hashlib.sha256(
+        f"{flight_filter.as_b64().decode()}|{currency}|{language}".encode()
+    ).hexdigest()
+    cache_path = FLIGHT_CACHE_DIR / f"{key}.pickle"
+    try:
+        if time.time() - cache_path.stat().st_mtime < FLIGHT_CACHE_TTL_SECONDS:
+            with cache_path.open("rb") as handle:
+                return pickle.load(handle)
+    except (OSError, EOFError, pickle.PickleError, AttributeError, ImportError):
+        pass
+
+    result = None
+    for _attempt in range(EMPTY_VARIANT_RETRIES + 1):
+        result = _uncached_get_flights_from_filter(flight_filter, currency, language, **kwargs)
+        itineraries = _itineraries(result) if result is not None else []
+        if not itineraries or any(i.flights for i in itineraries):
+            break
+    if result is None:
+        return None
+
+    with_legs = [i for i in _itineraries(result) if i.flights]
+    if not with_legs:
+        # still the leg-less variant (or genuinely nothing): "no flights"
+        result.best = None
+        result.other = None
+        return result
+    result.best = [i for i in (result.best or []) if i.flights] or None
+    result.other = [i for i in (result.other or []) if i.flights] or None
+    try:
+        FLIGHT_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = cache_path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+        with tmp.open("wb") as handle:
+            pickle.dump(result, handle)
+        os.replace(tmp, cache_path)
+    except OSError:
+        pass
+    return result
+
+
+_gf_main.get_flights_from_filter = resilient_get_flights_from_filter
+get_flights_from_filter = resilient_get_flights_from_filter  # noqa: F811
 
 from route_sources import adsb as adsb_routes
 from route_sources.flightsfrom import get_routes as flightsfrom_routes
@@ -140,27 +204,33 @@ CITY_AIRPORT_GROUPS = {
 }
 ONE_WAY_PAIR_OPTION_LIMIT = 24
 EXPLORE_RETRIES = 3
-# server.js kills the search after 420 s; stop starting route-fallback lookups
-# well before that so the results found so far are still returned.
-FALLBACK_BUDGET_SECONDS = 330
-# Since late Nov 2026 Google intermittently answers a flight search with a
-# variant holding only itineraries without legs. Asking again usually works.
-EMPTY_VARIANT_RETRIES = 2
+# Price lookups run in parallel; each is a handful of ~1 s HTTP requests.
+PRICE_WORKERS = 4
+# server.js kills a search after 420 s; stop starting lookups after this.
+PRICING_BUDGET_SECONDS = 300
+_output_lock = threading.Lock()
 SEARCH_STARTED = time.monotonic()
+
+
+def _emit(line: str) -> None:
+    with _output_lock:
+        sys.stderr.write(line + "\n")
+        sys.stderr.flush()
 
 
 def emit_progress(enabled: bool, message: str) -> None:
     if enabled:
-        print(f"PROGRESS:{message}", file=sys.stderr, flush=True)
+        _emit(f"PROGRESS:{message}")
 
 
 def emit_result(enabled: bool, result: "ExploreResult") -> None:
     if enabled:
-        print(
-            f"RESULT:{json.dumps(asdict(result), ensure_ascii=False)}",
-            file=sys.stderr,
-            flush=True,
-        )
+        _emit(f"RESULT:{json.dumps(asdict(result), ensure_ascii=False)}")
+
+
+def emit_candidates(enabled: bool, candidates: list) -> None:
+    if enabled:
+        _emit(f"CANDIDATES:{json.dumps([asdict(c) for c in candidates], ensure_ascii=False)}")
 
 
 @dataclass
@@ -656,16 +726,13 @@ def get_one_way_pair_options(
     currency: str,
     language: str,
 ) -> list[dict]:
-    for _attempt in range(EMPTY_VARIANT_RETRIES + 1):
-        response = get_flights_from_filter(
-            one_way_filter,
-            currency=currency,
-            language=language,
-        )
-        if response is None:
-            return []
-        if any(i.flights for i in [*(response.best or []), *(response.other or [])]):
-            break
+    response = get_flights_from_filter(
+        one_way_filter,
+        currency=currency,
+        language=language,
+    )
+    if response is None:
+        return []
     if response.other is None and response.best is None:
         return []
 
@@ -742,23 +809,14 @@ def enrich_result_with_details(
             max_stops=max_stops,
         )
 
-        options = None
-        for _attempt in range(EMPTY_VARIANT_RETRIES + 1):
-            try:
-                with contextlib.redirect_stdout(io.StringIO()):
-                    options = get_round_trip_options(
-                        detail_filter,
-                        currency=currency,
-                        language=language,
-                    )
-                break
-            except TypeError as error:
-                # leg-less response variant: the library iterates None
-                last_error = str(error)
-            except Exception as error:
-                last_error = str(error)
-                return
-        if options is None:
+        try:
+            options = get_round_trip_options(
+                detail_filter,
+                currency=currency,
+                language=language,
+            )
+        except Exception as error:
+            last_error = str(error)
             return
 
         matching_options.extend(
@@ -798,7 +856,7 @@ def enrich_result_with_details(
                 max_stops=max_stops,
             )
             try:
-                with contextlib.redirect_stdout(io.StringIO()):
+                with contextlib.nullcontext():
                     raw_options = get_one_way_pair_options(
                         one_way_filter,
                         currency=currency,
@@ -968,57 +1026,98 @@ def enrich_result_with_details(
     return detailed_results
 
 
-def enrich_results_with_details(
-    results: list[ExploreResult],
-    args: argparse.Namespace,
-    *,
-    departure_date: str,
-    return_date: str,
-) -> list[ExploreResult]:
-    outbound_after = parse_time_filter(args.outbound_after)
-    outbound_before = parse_time_filter(args.outbound_before)
-    return_after = parse_time_filter(args.return_after)
-    return_before = parse_time_filter(args.return_before)
+def destination_key(name: str) -> str:
+    """'Frankfurt am Main' and 'Frankfurt-am-Main' are the same city."""
+    return re.sub(r"[^a-z]", "", name.lower())
 
-    enriched: list[ExploreResult] = []
-    candidates = results[: args.detail_limit]
-    deadline = getattr(args, "deadline", None)
-    for index, result in enumerate(candidates, start=1):
-        if deadline is not None and time.monotonic() > deadline:
-            emit_progress(args.progress, f"Time budget reached, skipped {len(candidates) - index + 1} route(s)")
-            break
-        emit_progress(
-            args.progress,
-            f"Checking {result.destination} details ({index}/{len(candidates)})",
-        )
-        detailed_results = enrich_result_with_details(
-            result,
-            origin=args.origin,
-            departure_date=departure_date,
-            return_date=return_date,
-            currency=args.currency,
-            language=args.language,
-            max_stops=args.max_stops,
-            outbound_after=outbound_after,
-            outbound_before=outbound_before,
-            return_after=return_after,
-            return_before=return_before,
-            options_per_destination=args.options_per_destination,
-        )
-        if detailed_results:
-            for detailed in detailed_results:
-                if not within_max_price(detailed, args.max_price):
+
+class ParallelPricer:
+    """Looks up exact flights for destinations on a small thread pool.
+
+    Lower priority numbers run first, so Explore results (cheap, ranked by
+    Google) overtake route-table candidates that were queued earlier.
+    """
+
+    def __init__(self, args: argparse.Namespace, *, departure_date: str, return_date: str, deadline: float):
+        self.args = args
+        self.departure_date = departure_date
+        self.return_date = return_date
+        self.deadline = deadline
+        self.filters = {
+            "outbound_after": parse_time_filter(args.outbound_after),
+            "outbound_before": parse_time_filter(args.outbound_before),
+            "return_after": parse_time_filter(args.return_after),
+            "return_before": parse_time_filter(args.return_before),
+        }
+        self.tasks: queue.PriorityQueue = queue.PriorityQueue()
+        self.order = itertools.count()
+        self.lock = threading.Lock()
+        self.seen: set[str] = set()
+        self.results: list[ExploreResult] = []
+        self.submitted = 0
+        self.finished = 0
+        self.workers = [
+            threading.Thread(target=self._work, daemon=True) for _ in range(PRICE_WORKERS)
+        ]
+        for worker in self.workers:
+            worker.start()
+
+    def submit(self, result: ExploreResult, *, priority: int, options_per_destination: int) -> bool:
+        key = destination_key(result.destination)
+        with self.lock:
+            if key in self.seen:
+                return False
+            self.seen.add(key)
+            self.submitted += 1
+        self.tasks.put((priority, next(self.order), result, options_per_destination))
+        return True
+
+    def _work(self) -> None:
+        while True:
+            _priority, _order, result, options = self.tasks.get()
+            if result is None:
+                return
+            try:
+                if time.monotonic() > self.deadline:
                     continue
-                enriched.append(detailed)
-                emit_result(args.stream_results, detailed)
-            emit_progress(
-                args.progress,
-                f"Found {len(detailed_results)} option(s) for {result.destination}",
-            )
-        else:
-            emit_progress(args.progress, f"Skipped {result.destination}")
+                emit_progress(self.args.progress, f"Checking {result.destination}")
+                detailed = enrich_result_with_details(
+                    result,
+                    origin=self.args.origin,
+                    departure_date=self.departure_date,
+                    return_date=self.return_date,
+                    currency=self.args.currency,
+                    language=self.args.language,
+                    max_stops=self.args.max_stops,
+                    options_per_destination=options,
+                    **self.filters,
+                )
+                kept = [d for d in detailed if within_max_price(d, self.args.max_price)]
+                with self.lock:
+                    self.results.extend(kept)
+                for item in kept:
+                    emit_result(self.args.stream_results, item)
+                emit_progress(
+                    self.args.progress,
+                    f"Found {len(kept)} option(s) for {result.destination}" if kept else f"Skipped {result.destination}",
+                )
+            except Exception as error:  # one destination must never sink the search
+                emit_progress(self.args.progress, f"Skipped {result.destination} ({error})")
+            finally:
+                with self.lock:
+                    self.finished += 1
 
-    return enriched
+    def finish(self) -> list[ExploreResult]:
+        hard_stop = self.deadline + 60
+        while time.monotonic() < hard_stop:
+            with self.lock:
+                if self.finished >= self.submitted:
+                    break
+            time.sleep(0.2)
+        for _ in self.workers:
+            self.tasks.put((10**9, next(self.order), None, 0))
+        with self.lock:
+            return list(self.results)
 
 
 def known_detail_keys(results: list[ExploreResult]) -> set[str]:
@@ -1040,16 +1139,31 @@ def load_route_source_candidates(
     *,
     existing_results: list[ExploreResult],
 ) -> list[ExploreResult]:
-    sources = {"adsb": (adsb_routes.get_routes, "ADS-B"), "flightsfrom": (flightsfrom_routes, "FlightsFrom")}
-    if args.route_source not in sources:
+    if args.route_source == "adsb":
+        label = "ADS-B"
+        origin_codes = CITY_AIRPORT_GROUPS.get(args.origin.upper())
+
+        def get_routes(origin, limit):
+            return adsb_routes.get_routes(origin, limit=limit, origin_codes=origin_codes)
+    elif args.route_source == "flightsfrom":
+        label, get_routes = "FlightsFrom", flightsfrom_routes
+    else:
         return []
-    get_routes, label = sources[args.route_source]
 
     try:
         routes = get_routes(args.origin, limit=args.route_source_limit)
     except Exception as error:
         emit_progress(args.progress, f"{label} fallback unavailable: {error}")
         return []
+
+    if args.max_duration_minutes:
+        # route-table durations are estimates; keep some slack
+        routes = [
+            route
+            for route in routes
+            if not route.duration_minutes or route.duration_minutes <= args.max_duration_minutes * 1.15
+        ]
+    emit_candidates(args.stream_results, routes)
 
     seen = known_detail_keys(existing_results)
     candidates: list[ExploreResult] = []
@@ -1096,6 +1210,7 @@ def run(args: argparse.Namespace) -> dict:
     )
 
     emit_progress(args.progress, "Opening Google Travel Explore")
+    pricer: ParallelPricer | None = None
     with sync_playwright() as playwright:
         launch_options = {"headless": not args.headful}
         if args.browser_channel != "chromium":
@@ -1108,6 +1223,20 @@ def run(args: argparse.Namespace) -> dict:
         page.goto(url, wait_until="domcontentloaded", timeout=60_000)
         accept_google_consent(page)
         update_google_http_cookies(page.context.cookies())
+
+        if args.include_details and return_date:
+            # Start pricing known routes right away; Explore loads meanwhile.
+            pricer = ParallelPricer(
+                args,
+                departure_date=departure_date,
+                return_date=return_date,
+                deadline=SEARCH_STARTED + PRICING_BUDGET_SECONDS,
+            )
+            if args.route_source != "none":
+                route_candidates = load_route_source_candidates(args, existing_results=[])
+                for index, candidate in enumerate(route_candidates[: args.route_source_detail_limit]):
+                    pricer.submit(candidate, priority=1_000 + index, options_per_destination=1)
+
         emit_progress(args.progress, "Waiting for Explore results")
         lines = body_lines(page, args.wait_ms)
         # Explore intermittently renders "Oops, something went wrong." with no
@@ -1139,41 +1268,31 @@ def run(args: argparse.Namespace) -> dict:
     results = [result for result in results if within_max_price(result, args.max_price)]
     emit_progress(args.progress, f"Explore returned {len(results)} destinations")
 
-    if args.include_details and return_date:
+    if pricer is not None:
         emit_progress(args.progress, "Looking up exact flight times")
-        enriched_results = enrich_results_with_details(
-            results,
-            args,
-            departure_date=departure_date,
-            return_date=return_date,
-        )
-        if len(enriched_results) < args.limit and args.route_source != "none":
-            remaining = args.limit - len(enriched_results)
-            emit_progress(
-                args.progress,
-                f"Trying {args.route_source} fallback for {remaining} more option(s)",
+        for index, result in enumerate(results[: args.detail_limit]):
+            pricer.submit(
+                result,
+                priority=index,
+                options_per_destination=args.options_per_destination,
             )
-            route_candidates = load_route_source_candidates(
-                args,
-                # skip destinations Explore already offered (checked or filtered out)
-                existing_results=[*results, *enriched_results],
+        enriched_results = pricer.finish()
+
+        unique: dict[tuple, ExploreResult] = {}
+        for result in enriched_results:
+            key = (
+                result.destination_airport_code,
+                result.return_airport_code,
+                result.outbound_departure_time,
+                result.return_departure_time,
+                tuple(result.airline_codes or []),
             )
-            if route_candidates:
-                fallback_args = argparse.Namespace(**vars(args))
-                fallback_args.detail_limit = min(len(route_candidates), args.route_source_detail_limit)
-                fallback_args.options_per_destination = 1
-                fallback_args.deadline = SEARCH_STARTED + FALLBACK_BUDGET_SECONDS
-                fallback_results = enrich_results_with_details(
-                    route_candidates,
-                    fallback_args,
-                    departure_date=departure_date,
-                    return_date=return_date,
-                )
-                enriched_results.extend(fallback_results)
+            if key not in unique or effective_price(result) < effective_price(unique[key]):
+                unique[key] = result
         results = sorted(
             [
                 result
-                for result in enriched_results
+                for result in unique.values()
                 if within_max_price(result, args.max_price)
             ],
             key=lambda result: (
@@ -1229,6 +1348,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--route-source", choices=["none", "adsb", "flightsfrom"], default="none")
     p.add_argument("--route-source-limit", type=int, default=80)
     p.add_argument("--route-source-detail-limit", type=int, default=16)
+    p.add_argument("--max-duration-minutes", type=int, default=0)
     p.add_argument("--outbound-after")
     p.add_argument("--outbound-before")
     p.add_argument("--return-after")
@@ -1247,7 +1367,15 @@ def parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     args = parser().parse_args()
-    payload = run(args)
+    real_stdout = sys.stdout
+    # google_flights prints debug noise to stdout from worker threads; the
+    # JSON payload must be the only thing on the real stdout.
+    sys.stdout = open(os.devnull, "w")
+    try:
+        payload = run(args)
+    finally:
+        sys.stdout.close()
+        sys.stdout = real_stdout
     output = json.dumps(payload, indent=2, ensure_ascii=False)
 
     if args.output:

@@ -22,6 +22,7 @@ class RouteCandidate:
     country: str | None = None
     duration_minutes: int | None = None
     airlines: list[str] | None = None
+    weekly_flights: float | None = None
 
 
 def cache_path(origin: str) -> Path:

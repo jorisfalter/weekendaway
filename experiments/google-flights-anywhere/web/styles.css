@@ -662,3 +662,24 @@ button:disabled {
 .site-footer a {
   color: var(--ink);
 }
+
+/* Route-table destinations shown instantly while their price is looked up */
+.result.pending {
+  min-height: 0;
+  opacity: 0.62;
+  border-style: dashed;
+  box-shadow: none;
+}
+
+.result.pending .pending-price {
+  font-size: 1rem;
+  animation: pending-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes pending-pulse {
+  50% { opacity: 0.45; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .result.pending .pending-price { animation: none; }
+}

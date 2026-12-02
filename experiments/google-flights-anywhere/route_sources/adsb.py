@@ -39,30 +39,66 @@ def estimated_block_minutes(a: dict, b: dict) -> int:
     return int(round((km / 800 * 60 + 40) / 5) * 5)
 
 
-def get_routes(origin: str, limit: int = 80) -> list[RouteCandidate]:
+def get_routes(origin: str, limit: int = 80, origin_codes: list[str] | None = None) -> list[RouteCandidate]:
+    """One candidate per destination city, busiest first.
+
+    A city served from several airports (London: LHR, LGW, LCY, ...) becomes
+    one candidate whose destination_code lists those airports, busiest first.
+    """
     table = load_table()
     airports, airlines = table["airports"], table.get("airlines", {})
-    origin = origin.upper()
-    origin_icaos = {icao for icao, a in airports.items() if a.get("iata") == origin or icao == origin}
-    best: dict[str, dict] = {}
+    wanted = {code.upper() for code in (origin_codes or [origin])}
+    origin_icaos = {icao for icao, a in airports.items() if a.get("iata") in wanted or icao in wanted}
+
+    per_airport: dict[str, dict] = {}
     for route in table["routes"]:
         if route["origin"] not in origin_icaos or not route.get("destination_iata"):
             continue
-        current = best.get(route["destination_iata"])
-        if not current or route["flights"] > current["flights"]:
-            best[route["destination_iata"]] = route
-    ranked = sorted(best.values(), key=lambda r: (r["confidence"] != "confirmed", -r["flights"]))
-    candidates = []
-    for route in ranked[:limit]:
+        if route["destination_iata"] in wanted:
+            continue
+        current = per_airport.get(route["destination_iata"])
+        if current is None:
+            per_airport[route["destination_iata"]] = dict(route, airlines=dict(route["airlines"]))
+        else:
+            current["flights"] += route["flights"]
+            current["weekly_flights"] = round(current["weekly_flights"] + route["weekly_flights"], 1)
+            if route["confidence"] == "confirmed":
+                current["confidence"] = "confirmed"
+            for code, count in route["airlines"].items():
+                current["airlines"][code] = current["airlines"].get(code, 0) + count
+
+    cities: dict[tuple[str, str], list[dict]] = {}
+    for route in per_airport.values():
         dest = airports[route["destination"]]
-        names = [airlines.get(code, {}).get("name") or code for code in route["airlines"]]
+        key = ((dest.get("city") or dest["name"]).strip(), dest.get("country") or "")
+        cities.setdefault(key, []).append(route)
+
+    candidates = []
+    for (city, country), routes in cities.items():
+        routes.sort(key=lambda r: -r["flights"])
+        top = routes[0]
+        airline_counts: dict[str, int] = {}
+        for route in routes:
+            for code, count in route["airlines"].items():
+                airline_counts[code] = airline_counts.get(code, 0) + count
+        names = [
+            airlines.get(code, {}).get("name") or code
+            for code, _count in sorted(airline_counts.items(), key=lambda item: -item[1])
+        ]
+        origin_airport = airports[top["origin"]]
         candidates.append(
-            RouteCandidate(
-                destination=dest.get("city") or dest["name"],
-                destination_code=route["destination_iata"],
-                country=dest.get("country"),
-                duration_minutes=estimated_block_minutes(airports[route["origin"]], dest),
-                airlines=names[:4],
+            (
+                any(r["confidence"] == "confirmed" for r in routes),
+                sum(r["flights"] for r in routes),
+                RouteCandidate(
+                    destination=city,
+                    destination_code="/".join(r["destination_iata"] for r in routes[:4]),
+                    country=country or None,
+                    duration_minutes=estimated_block_minutes(origin_airport, airports[top["destination"]]),
+                    airlines=names[:4],
+                    weekly_flights=round(sum(r["weekly_flights"] for r in routes), 1),
+                ),
             )
         )
-    return candidates
+    candidates.sort(key=lambda item: (not item[0], -item[1]))
+    return [candidate for _confirmed, _flights, candidate in candidates[:limit]]
