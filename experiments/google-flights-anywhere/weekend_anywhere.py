@@ -1209,8 +1209,13 @@ def run(args: argparse.Namespace) -> dict:
         max_stops=args.max_stops,
     )
 
-    emit_progress(args.progress, "Opening Google Travel Explore")
     pricer: ParallelPricer | None = None
+    route_candidates: list[ExploreResult] = []
+    if args.include_details and return_date and args.route_source != "none":
+        # The route table needs no browser: show it before Google has loaded.
+        route_candidates = load_route_source_candidates(args, existing_results=[])
+
+    emit_progress(args.progress, "Opening Google Travel Explore")
     with sync_playwright() as playwright:
         launch_options = {"headless": not args.headful}
         if args.browser_channel != "chromium":
@@ -1232,10 +1237,8 @@ def run(args: argparse.Namespace) -> dict:
                 return_date=return_date,
                 deadline=SEARCH_STARTED + PRICING_BUDGET_SECONDS,
             )
-            if args.route_source != "none":
-                route_candidates = load_route_source_candidates(args, existing_results=[])
-                for index, candidate in enumerate(route_candidates[: args.route_source_detail_limit]):
-                    pricer.submit(candidate, priority=1_000 + index, options_per_destination=1)
+            for index, candidate in enumerate(route_candidates[: args.route_source_detail_limit]):
+                pricer.submit(candidate, priority=1_000 + index, options_per_destination=1)
 
         emit_progress(args.progress, "Waiting for Explore results")
         lines = body_lines(page, args.wait_ms)
