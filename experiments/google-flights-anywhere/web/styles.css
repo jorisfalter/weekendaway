@@ -683,3 +683,25 @@ button:disabled {
 @media (prefers-reduced-motion: reduce) {
   .result.pending .pending-price { animation: none; }
 }
+
+.more-routes {
+  margin-top: 22px;
+  padding: 14px;
+  border: 2px dashed var(--line);
+  border-radius: 8px;
+}
+
+.more-routes h3 {
+  margin: 0 0 4px;
+}
+
+.more-routes p {
+  margin: 0 0 10px;
+  opacity: 0.75;
+}
+
+.route-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}

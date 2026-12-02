@@ -81,9 +81,12 @@ def get_routes(origin: str, limit: int = 80, origin_codes: list[str] | None = No
         for route in routes:
             for code, count in route["airlines"].items():
                 airline_counts[code] = airline_counts.get(code, 0) + count
+        total = sum(airline_counts.values())
+        # drop occasional business-jet and charter operators from the label
         names = [
             airlines.get(code, {}).get("name") or code
-            for code, _count in sorted(airline_counts.items(), key=lambda item: -item[1])
+            for code, count in sorted(airline_counts.items(), key=lambda item: -item[1])
+            if count >= 2 and count >= 0.05 * total
         ]
         origin_airport = airports[top["origin"]]
         candidates.append(

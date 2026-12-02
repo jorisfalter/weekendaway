@@ -2,6 +2,9 @@ const form = document.querySelector("#search-form");
 const statusEl = document.querySelector("#status");
 const submit = document.querySelector("#submit");
 const grid = document.querySelector("#grid");
+const moreRoutes = document.querySelector("#more-routes");
+// The scraper prices this many route-table destinations (routeSourceDetailLimit).
+const PRICED_ROUTE_CANDIDATES = 40;
 const title = document.querySelector("#result-title");
 const eyebrow = document.querySelector("#eyebrow");
 const sourceLink = document.querySelector("#source-link");
@@ -125,7 +128,7 @@ function formPayload() {
     optionsPerDestination: Number(data.get("optionsPerDestination")),
     routeSource: "adsb",
     routeSourceLimit: 80,
-    routeSourceDetailLimit: 40,
+    routeSourceDetailLimit: PRICED_ROUTE_CANDIDATES,
     sort: data.get("sort"),
     limit: Number(data.get("limit")),
   };
@@ -675,9 +678,9 @@ function destinationKey(name) {
   return String(name || "").toLowerCase().replace(/[^a-z]/g, "");
 }
 
-// Route-table candidates that have no priced result yet (shown while loading).
-function pendingCandidates(payload) {
-  if (!payload.loading || !payload.candidates) return [];
+// Route-table candidates without a priced result, with their queue position.
+function unpricedCandidates(payload) {
+  if (!payload.candidates) return [];
   const pricedNames = new Set();
   const pricedCodes = new Set();
   (payload.results || []).forEach((result) => {
@@ -686,11 +689,39 @@ function pendingCandidates(payload) {
       .filter(Boolean)
       .forEach((code) => pricedCodes.add(code));
   });
-  return payload.candidates.filter((candidate) => {
-    if (pricedNames.has(destinationKey(candidate.destination))) return false;
-    const codes = String(candidate.destination_code || "").split("/");
-    return !codes.some((code) => pricedCodes.has(code));
-  });
+  return payload.candidates
+    .map((candidate, index) => ({ ...candidate, index }))
+    .filter((candidate) => {
+      if (pricedNames.has(destinationKey(candidate.destination))) return false;
+      const codes = String(candidate.destination_code || "").split("/");
+      return !codes.some((code) => pricedCodes.has(code));
+    });
+}
+
+function googleFlightsSearchUrl(payload, candidate) {
+  const code = String(candidate.destination_code || "").split("/")[0];
+  const query = `Flights from ${payload.origin} to ${code} on ${payload.departure_date} through ${payload.return_date}`;
+  return `https://www.google.com/travel/flights?q=${encodeURIComponent(query)}`;
+}
+
+function renderMoreRoutes(payload, candidates) {
+  if (!candidates.length) {
+    moreRoutes.hidden = true;
+    moreRoutes.innerHTML = "";
+    return;
+  }
+  const originLabel = escapeHtml(payload.origin_label || payload.origin);
+  const links = candidates
+    .map(
+      (candidate) => `<a href="${googleFlightsSearchUrl(payload, candidate)}" target="_blank" rel="noreferrer">${escapeHtml(candidate.destination)}</a>`
+    )
+    .join("");
+  moreRoutes.hidden = false;
+  moreRoutes.innerHTML = `
+    <h3>More direct routes from ${originLabel}</h3>
+    <p>Flown in the last four weeks, but not on this board: no fare fits your window, or we did not check it. Open one to look it up.</p>
+    <div class="route-links">${links}</div>
+  `;
 }
 
 function pendingCard(candidate) {
@@ -720,7 +751,14 @@ function pendingCard(candidate) {
 
 function renderResults(payload) {
   const results = payload.results || [];
-  const pending = pendingCandidates(payload);
+  const unpriced = unpricedCandidates(payload);
+  const pending = payload.loading
+    ? unpriced.filter((candidate) => candidate.index < PRICED_ROUTE_CANDIDATES)
+    : [];
+  renderMoreRoutes(
+    payload,
+    payload.loading ? unpriced.filter((candidate) => candidate.index >= PRICED_ROUTE_CANDIDATES) : unpriced
+  );
   grid.classList.toggle("empty", results.length === 0 && pending.length === 0);
   grid.innerHTML = "";
 
@@ -860,6 +898,7 @@ form.addEventListener("submit", async (event) => {
     });
 
     if (!finalPayload) throw new Error("Search finished without results.");
+    finalPayload.candidates = partialPayload.candidates;
 
     renderResults(finalPayload);
     setStatus("Board loaded.");
