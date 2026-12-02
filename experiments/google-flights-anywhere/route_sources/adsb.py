@@ -13,6 +13,28 @@ from route_sources.flightsfrom import RouteCandidate
 DEFAULT_PATH = Path(__file__).resolve().parents[3] / "data" / "adsb" / "routes.json"
 
 
+# standing-data's "Location" is often the airport's own town (Luqa, Ranón,
+# Zandery) or a local spelling (Venezia, Firenze). Use the English city name a
+# traveller searches for, matching Google's labels, so cities dedupe against
+# Explore results. New York's EWR/LGA and Basel's EAP/MLH also merge this way.
+CITY_NAMES = {
+    "ACE": "Lanzarote", "BIQ": "Biarritz", "BSL": "Basel", "BVA": "Paris Beauvais",
+    "CDT": "Castellón", "DSS": "Dakar", "DWC": "Dubai", "EAP": "Basel",
+    "EAS": "San Sebastián", "EWR": "New York", "FAE": "Faroe Islands",
+    "FLR": "Florence", "FRA": "Frankfurt", "FUE": "Fuerteventura", "GND": "Grenada",
+    "GOA": "Genoa", "HHN": "Frankfurt Hahn", "HUY": "Humberside", "IOM": "Isle of Man",
+    "KIR": "Kerry", "KRS": "Kristiansand", "LCA": "Larnaca", "LCG": "A Coruña",
+    "LGA": "New York", "LPA": "Gran Canaria", "MAH": "Menorca", "MDE": "Medellín",
+    "MLA": "Malta", "MLH": "Basel", "MLN": "Melilla", "MME": "Teesside",
+    "NLU": "Mexico City", "NUE": "Nuremberg", "OVD": "Asturias", "PBM": "Paramaribo",
+    "PMI": "Palma de Mallorca", "PTY": "Panama City", "PUF": "Pau", "RMU": "Murcia",
+    "RUN": "Réunion", "SAL": "San Salvador", "SID": "Sal", "SNA": "Orange County",
+    "SPC": "La Palma", "SVQ": "Seville", "TFN": "Tenerife", "TFS": "Tenerife",
+    "TRF": "Oslo Torp", "TRN": "Turin", "UVF": "St Lucia", "VCE": "Venice",
+    "XRY": "Jerez",
+}
+
+
 def table_path() -> Path:
     return Path(os.environ.get("ADSB_ROUTES_PATH") or DEFAULT_PATH)
 
@@ -70,7 +92,8 @@ def get_routes(origin: str, limit: int = 80, origin_codes: list[str] | None = No
     cities: dict[tuple[str, str], list[dict]] = {}
     for route in per_airport.values():
         dest = airports[route["destination"]]
-        key = ((dest.get("city") or dest["name"]).strip(), dest.get("country") or "")
+        city = CITY_NAMES.get(route["destination_iata"]) or (dest.get("city") or dest["name"]).strip()
+        key = (city, dest.get("country") or "")
         cities.setdefault(key, []).append(route)
 
     candidates = []

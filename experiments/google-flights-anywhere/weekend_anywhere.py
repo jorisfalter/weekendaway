@@ -28,7 +28,6 @@ from google_flights import (
     Passengers,
     create_filter,
     get_flights_from_filter,
-    get_round_trip_options,
     search_airport,
 )
 from google_flights.main import get_booking_url
@@ -92,8 +91,16 @@ def resilient_get_flights_from_filter(flight_filter, currency="EUR", language="e
         pass
 
     result = None
-    for _attempt in range(EMPTY_VARIANT_RETRIES + 1):
-        result = _uncached_get_flights_from_filter(flight_filter, currency, language, **kwargs)
+    for attempt in range(EMPTY_VARIANT_RETRIES + 1):
+        try:
+            result = _uncached_get_flights_from_filter(flight_filter, currency, language, **kwargs)
+        except Exception:
+            # transient network errors ("Network is unreachable"); the library's
+            # own fallback then fails with UnboundLocalError
+            if attempt == EMPTY_VARIANT_RETRIES:
+                raise
+            time.sleep(0.5)
+            continue
         itineraries = _itineraries(result) if result is not None else []
         if not itineraries or any(i.flights for i in itineraries):
             break
@@ -218,7 +225,7 @@ CITY_AIRPORT_GROUPS = {
 ONE_WAY_PAIR_OPTION_LIMIT = 24
 EXPLORE_RETRIES = 3
 # Price lookups run in parallel; each is a handful of ~1 s HTTP requests.
-PRICE_WORKERS = 4
+PRICE_WORKERS = int(os.environ.get("FFF_PRICE_WORKERS", "4"))
 # server.js kills a search after 420 s; stop starting lookups after this.
 PRICING_BUDGET_SECONDS = 300
 _output_lock = threading.Lock()
@@ -767,6 +774,74 @@ def get_one_way_pair_options(
     return options
 
 
+# Outbound flights per round-trip search that get a return search. Each costs
+# one ~2 MB Google response (~0.3 s CPU on our single core).
+ROUND_TRIP_OUTBOUNDS = 3
+
+
+def outbound_passes_filters(
+    outbound,
+    *,
+    departure_date: str,
+    max_stops: int | None,
+    outbound_after: int | None,
+    outbound_before: int | None,
+) -> bool:
+    if date_tuple_to_iso(outbound.departure_date) != departure_date:
+        return False
+    if date_tuple_to_iso(outbound.arrival_date) != departure_date:
+        return False
+    if max_stops is not None and len(outbound.layovers or []) > max_stops:
+        return False
+    departure = minutes_from_time(outbound.departure_time)
+    if outbound_after is not None and (departure is None or departure < outbound_after):
+        return False
+    if outbound_before is not None and (departure is None or departure > outbound_before):
+        return False
+    return True
+
+
+def filtered_round_trip_options(base_filter, *, currency: str, language: str, outbound_ok, option_ok) -> list[dict]:
+    """Round-trip search that filters before it spends requests.
+
+    The library version fetches a return search and a booking URL for every
+    outbound, including outbounds outside the time window, and blindly takes
+    the first return. Here only the cheapest outbounds that fit get a return
+    search, the first *fitting* return is kept, and the booking URL is only
+    fetched later for options that are actually shown.
+    """
+    outbound_res = get_flights_from_filter(base_filter, currency=currency, language=language)
+    if outbound_res is None or (outbound_res.best is None and outbound_res.other is None):
+        raise ValueError("No outbound flights found")
+    outbounds = [o for o in _itineraries(outbound_res) if o.flights and outbound_ok(o)]
+    outbounds.sort(key=lambda o: o.itinerary_summary.price or 10_000_000)
+
+    options: list[dict] = []
+    for outbound in outbounds[:ROUND_TRIP_OUTBOUNDS]:
+        return_filter = copy.deepcopy(base_filter)
+        return_filter.flight_data[0].itin_data = itinerary_data(outbound)
+        return_res = get_flights_from_filter(return_filter, currency=currency, language=language)
+        if return_res is None:
+            continue
+        for return_flight in _itineraries(return_res):
+            if not return_flight.flights:
+                continue
+            option = {"outbound": outbound, "return": return_flight}
+            if not option_ok(option):
+                continue
+            booking_filter = copy.deepcopy(return_filter)
+            booking_filter.flight_data[1].itin_data = itinerary_data(return_flight)
+            option["booking_filter"] = booking_filter
+            # the return search prices the whole round trip
+            option["price"] = (
+                return_flight.itinerary_summary.price
+                or outbound.itinerary_summary.price
+            )
+            options.append(option)
+            break
+    return options
+
+
 def enrich_result_with_details(
     result: ExploreResult,
     *,
@@ -822,11 +897,31 @@ def enrich_result_with_details(
             max_stops=max_stops,
         )
 
+        def option_ok(option: dict) -> bool:
+            return option_passes_time_filters(
+                option,
+                departure_date=departure_date,
+                return_date=return_date,
+                max_stops=max_stops,
+                outbound_after=outbound_after,
+                outbound_before=outbound_before,
+                return_after=return_after,
+                return_before=return_before,
+            )
+
         try:
-            options = get_round_trip_options(
+            options = filtered_round_trip_options(
                 detail_filter,
                 currency=currency,
                 language=language,
+                outbound_ok=lambda outbound: outbound_passes_filters(
+                    outbound,
+                    departure_date=departure_date,
+                    max_stops=max_stops,
+                    outbound_after=outbound_after,
+                    outbound_before=outbound_before,
+                ),
+                option_ok=option_ok,
             )
         except Exception as error:
             last_error = str(error)
@@ -1030,6 +1125,15 @@ def enrich_result_with_details(
                 )
         else:
             option_result.booking_url = selected.get("url")
+            if not option_result.booking_url and selected.get("booking_filter") is not None:
+                try:
+                    option_result.booking_url = get_booking_url(
+                        selected["booking_filter"],
+                        currency=currency,
+                        language=language,
+                    )
+                except Exception:
+                    option_result.booking_url = None
             option_result.return_booking_url = selected.get("return_url")
         option_result.detail_error = None
         detailed_results.append(option_result)
