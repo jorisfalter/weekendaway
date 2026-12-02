@@ -12,7 +12,8 @@ Strategy and roadmap: [experiments/google-flights-anywhere/docs/strategy-open-ro
 - [ ] City / nearby-airport grouping for destinations (Bath -> Bristol)
 - [x] Parallel (4 workers) + cached price lookups: AMS weekend search 244 s -> 53-95 s (2026-12-02)
 - [ ] Further speed: Explore still costs 20-60 s and decides nothing the route table can't; consider skipping it when the route table covers the origin
-- [ ] City names from standing-data are sometimes the airport town (Basel-Mulhouse shows as Saint-Louis)
+- [x] English city names for route-table airports (`CITY_NAMES` in `route_sources/adsb.py`), 2026-12-02; extend when odd names show up
+- [x] Filter-first round-trip search (fewer Google requests; 1 CPU parse-bound, more workers don't help), 2026-12-02
 - [ ] Affiliate links instead of Google Flights booking links (pick program: Travelpayouts / Skyscanner / Kiwi)
 - [ ] Hotel affiliate next to weekend results
 - [ ] Price alerts
