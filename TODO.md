@@ -6,11 +6,13 @@ Strategy and roadmap: [experiments/google-flights-anywhere/docs/strategy-open-ro
 
 - [x] ADS-B feasibility test (2026-11-26): viable for US/EU/Asia, weak in Africa; needs rolling window
 - [x] Nightly route table job `deploy/adsb-routes-nightly.sh` (rolling 28 days) + `route_sources/adsb.py` replacing FlightsFrom as default fallback (2026-11-28)
-- [ ] Google round-trip search mostly returns a leg-less variant since late Nov 2026; we now rely on two one-way searches (slower). Watch, or patch the decoder
+- [x] Google leg-less response variant (~50 % of searches since late Nov 2026): retried at the fetch choke point + 3 h disk cache (2026-12-02)
 - [ ] Explore "Oops" got more frequent (2 retries needed in most runs on 2026-11-28)
-- [ ] Show ADS-B route list instantly in the UI (before prices), not only as fallback
+- [x] Route list shown instantly (~1 s), prices stream in; unpriced routes listed with Google Flights links (2026-12-02)
 - [ ] City / nearby-airport grouping for destinations (Bath -> Bristol)
-- [ ] Parallel + cached price lookups; show route list instantly
+- [x] Parallel (4 workers) + cached price lookups: AMS weekend search 244 s -> 53-95 s (2026-12-02)
+- [ ] Further speed: Explore still costs 20-60 s and decides nothing the route table can't; consider skipping it when the route table covers the origin
+- [ ] City names from standing-data are sometimes the airport town (Basel-Mulhouse shows as Saint-Louis)
 - [ ] Affiliate links instead of Google Flights booking links (pick program: Travelpayouts / Skyscanner / Kiwi)
 - [ ] Hotel affiliate next to weekend results
 - [ ] Price alerts

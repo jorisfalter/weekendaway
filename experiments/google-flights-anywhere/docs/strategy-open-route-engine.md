@@ -221,7 +221,8 @@ Conclusions:
    data in `/opt/apps/flightsforflaneurs/data/adsb`). Original plan: nightly job: download yesterday, process it,
    delete the raw data, and merge into a rolling 28-day table with last-seen
    dates. Then replace FlightsFrom in `load_route_source_candidates`.
-3. Parallel + cached price lookups, results streamed instantly with the route list.
+3. ~~Parallel + cached price lookups, route list streamed instantly~~ (live 2026-12-02:
+   route list after ~1 s, first price after 10-20 s, full board 53-95 s instead of ~4 min).
 4. Affiliate links (flights first, then hotels).
 5. Alerts.
 6. Publish the route table openly. Consider an observations dataset and API later.
