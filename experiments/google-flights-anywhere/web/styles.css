@@ -70,10 +70,67 @@ select {
   border-bottom: 2px solid var(--line);
 }
 
-.controls label:first-of-type,
-.controls button,
-.controls .status {
+.controls .origin-field,
+.controls > button,
+.controls .status,
+.more-filters {
   grid-column: 1 / -1;
+}
+
+.more-filters {
+  border-top: 2px solid var(--soft-line);
+  border-bottom: 2px solid var(--soft-line);
+}
+
+.more-filters summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding: 11px 0;
+  cursor: pointer;
+  list-style: none;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 850;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.more-filters summary::-webkit-details-marker {
+  display: none;
+}
+
+.more-filters summary::before {
+  content: "+";
+  width: 1ch;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.more-filters[open] summary::before {
+  content: "\2212";
+}
+
+.more-filters summary small {
+  flex-basis: 100%;
+  padding-left: calc(1ch + 10px);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.more-filters[open] summary small {
+  display: none;
+}
+
+.more-filters-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 11px;
+  padding: 2px 0 14px;
 }
 
 .autocomplete {
@@ -193,6 +250,13 @@ button.select-trigger {
   box-shadow: 2px 2px 0 rgba(23, 21, 20, 0.12);
   font-weight: 760;
   text-align: left;
+}
+
+button.select-trigger > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 button.select-trigger:hover:not(:disabled),
@@ -602,7 +666,9 @@ button:disabled {
 
   .controls {
     position: static;
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    padding: 13px;
     width: 100%;
     min-width: 0;
     box-shadow: 3px 3px 0 var(--ink);
@@ -610,6 +676,25 @@ button:disabled {
 
   .controls label {
     min-width: 0;
+    gap: 4px;
+    font-size: 11px;
+  }
+
+  .brand h1 {
+    max-width: none;
+    font-size: 24px;
+  }
+
+  .brand span {
+    margin-top: 6px;
+    font-size: 13px;
+  }
+
+  /* 16px stops iOS zooming into a field on focus */
+  input,
+  select,
+  button.select-trigger {
+    font-size: 16px;
   }
 
   input,

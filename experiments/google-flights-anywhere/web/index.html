@@ -16,7 +16,7 @@
       rel="stylesheet"
       href="/vendor/maplibre-gl/maplibre-gl.css"
     />
-    <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/styles.css?v=20261207" />
   </head>
   <body>
     <main class="shell">
@@ -66,15 +66,6 @@
           </label>
 
           <label>
-            Sort
-            <select id="sort" name="sort">
-              <option value="price" selected>Cheapest first</option>
-              <option value="duration">Shortest first</option>
-              <option value="page">Google Explore order</option>
-            </select>
-          </label>
-
-          <label>
             Max flight time
             <select id="maxDurationMinutes" name="maxDurationMinutes">
               <option value="0" selected>Any duration</option>
@@ -85,46 +76,63 @@
             </select>
           </label>
 
-          <label>
-            Max price
-            <input id="maxPrice" name="maxPrice" type="number" min="0" step="10" placeholder="Any price" />
-          </label>
+          <details id="more-filters" class="more-filters">
+            <summary>
+              <span>Times &amp; filters</span>
+              <small id="filter-summary"></small>
+            </summary>
+            <div class="more-filters-grid">
+              <label>
+                Leave after
+                <input id="outboundAfter" name="outboundAfter" type="time" value="12:00" />
+              </label>
 
-          <label>
-            Leave after
-            <input id="outboundAfter" name="outboundAfter" type="time" value="12:00" />
-          </label>
+              <label>
+                Leave before
+                <input id="outboundBefore" name="outboundBefore" type="time" />
+              </label>
 
-          <label>
-            Leave before
-            <input id="outboundBefore" name="outboundBefore" type="time" />
-          </label>
+              <label>
+                Back after
+                <input id="returnAfter" name="returnAfter" type="time" />
+              </label>
 
-          <label>
-            Back after
-            <input id="returnAfter" name="returnAfter" type="time" />
-          </label>
+              <label>
+                Back before
+                <input id="returnBefore" name="returnBefore" type="time" value="22:00" />
+              </label>
 
-          <label>
-            Back before
-            <input id="returnBefore" name="returnBefore" type="time" value="22:00" />
-          </label>
+              <label>
+                Max price
+                <input id="maxPrice" name="maxPrice" type="number" min="0" step="10" placeholder="Any" inputmode="numeric" />
+              </label>
 
-          <label>
-            Results
-            <input id="limit" name="limit" type="number" min="3" max="50" value="50" />
-          </label>
+              <label>
+                Sort
+                <select id="sort" name="sort">
+                  <option value="price" selected>Cheapest first</option>
+                  <option value="duration">Shortest first</option>
+                  <option value="page">Google Explore order</option>
+                </select>
+              </label>
 
-          <label>
-            Options per city
-            <select id="optionsPerDestination" name="optionsPerDestination">
-              <option value="1">Best option</option>
-              <option value="2">Up to 2</option>
-              <option value="3">Up to 3</option>
-              <option value="5" selected>Up to 5</option>
-              <option value="10">Up to 10</option>
-            </select>
-          </label>
+              <label>
+                Results
+                <input id="limit" name="limit" type="number" min="3" max="50" value="50" inputmode="numeric" />
+              </label>
+
+              <label>
+                Options per city
+                <select id="optionsPerDestination" name="optionsPerDestination">
+                  <option value="1">Best option</option>
+                  <option value="2">Up to 2</option>
+                  <option value="3">Up to 3</option>
+                  <option value="5" selected>Up to 5</option>
+                  <option value="10">Up to 10</option>
+                </select>
+              </label>
+            </div>
+          </details>
 
           <button id="submit" type="submit">Search anywhere</button>
           <p id="status" class="status">Flaneur engine idle.</p>
@@ -157,6 +165,6 @@
     </footer>
 
     <script src="/vendor/maplibre-gl/maplibre-gl.js"></script>
-    <script src="/app.js"></script>
+    <script src="/app.js?v=20261207"></script>
   </body>
 </html>

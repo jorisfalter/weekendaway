@@ -938,3 +938,30 @@ function persistCurrentSettings() {
 syncDateConstraints();
 form.addEventListener("change", persistCurrentSettings);
 form.addEventListener("input", persistCurrentSettings);
+
+// Times and secondary filters sit in a fold-out; its summary line keeps the
+// active values visible while it is closed. Open by default on wide screens.
+const moreFilters = document.querySelector("#more-filters");
+const filterSummary = document.querySelector("#filter-summary");
+
+function timeRange(after, before) {
+  if (after && before) return `${after}–${before}`;
+  if (after) return `after ${after}`;
+  if (before) return `before ${before}`;
+  return "any time";
+}
+
+function updateFilterSummary() {
+  const value = (id) => document.querySelector(id).value;
+  const parts = [
+    `Out ${timeRange(value("#outboundAfter"), value("#outboundBefore"))}`,
+    `back ${timeRange(value("#returnAfter"), value("#returnBefore"))}`,
+    Number(value("#maxPrice")) > 0 ? `max €${value("#maxPrice")}` : "any price",
+  ];
+  filterSummary.textContent = parts.join(" · ");
+}
+
+if (window.matchMedia("(min-width: 821px)").matches) moreFilters.open = true;
+updateFilterSummary();
+form.addEventListener("change", updateFilterSummary);
+form.addEventListener("input", updateFilterSummary);
