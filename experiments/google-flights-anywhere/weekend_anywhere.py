@@ -1198,6 +1198,7 @@ class ParallelPricer:
         }
         self.tasks: queue.PriorityQueue = queue.PriorityQueue()
         self.order = itertools.count()
+
         self.lock = threading.Lock()
         self.seen: set[str] = set()
         self.results: list[ExploreResult] = []
@@ -1394,8 +1395,10 @@ def run(args: argparse.Namespace) -> dict:
 
         emit_progress(args.progress, "Waiting for Explore results")
         lines = body_lines(page, args.wait_ms)
-        # Explore intermittently renders "Oops, something went wrong." with no
-        # destinations; a reload almost always recovers it.
+        # Explore often renders "Oops, something went wrong." with no
+        # destinations. The error sticks to the browser session: reloading
+        # failed 8 of 8 times in a test on 2026-12-07, a fresh context
+        # recovered 6 of 10. So retry in a new context.
         for attempt in range(1, EXPLORE_RETRIES + 1):
             if extract_results(lines, 1, "page"):
                 break
@@ -1403,7 +1406,12 @@ def run(args: argparse.Namespace) -> dict:
                 args.progress,
                 f"Google Explore returned nothing, retrying ({attempt}/{EXPLORE_RETRIES})",
             )
-            page.reload(wait_until="domcontentloaded", timeout=60_000)
+            page.context.close()
+            page = browser.new_page(
+                viewport={"width": args.width, "height": args.height},
+                locale=args.language,
+            )
+            page.goto(url, wait_until="domcontentloaded", timeout=60_000)
             accept_google_consent(page)
             lines = body_lines(page, args.wait_ms)
 
