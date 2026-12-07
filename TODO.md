@@ -7,7 +7,7 @@ Strategy and roadmap: [experiments/google-flights-anywhere/docs/strategy-open-ro
 - [x] ADS-B feasibility test (2026-11-26): viable for US/EU/Asia, weak in Africa; needs rolling window
 - [x] Nightly route table job `deploy/adsb-routes-nightly.sh` (rolling 28 days) + `route_sources/adsb.py` replacing FlightsFrom as default fallback (2026-11-28)
 - [x] Google leg-less response variant (~50 % of searches since late Nov 2026): retried at the fetch choke point + 3 h disk cache (2026-12-02)
-- [ ] Explore "Oops" got more frequent (2 retries needed in most runs on 2026-11-28)
+- [x] Explore "Oops" sticks to the browser session: retry in a fresh context instead of reload (0/8 vs 6/10 recovered), 2026-12-07. Still frequent (Google-side), watch it
 - [x] Route list shown instantly (~1 s), prices stream in; unpriced routes listed with Google Flights links (2026-12-02)
 - [ ] City / nearby-airport grouping for destinations (Bath -> Bristol)
 - [x] Parallel (4 workers) + cached price lookups: AMS weekend search 244 s -> 53-95 s (2026-12-02)
