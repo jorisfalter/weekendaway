@@ -11,7 +11,8 @@ Strategy and roadmap: [experiments/google-flights-anywhere/docs/strategy-open-ro
 - [x] Route list shown instantly (~1 s), prices stream in; unpriced routes listed with Google Flights links (2026-12-02)
 - [ ] City / nearby-airport grouping for destinations (Bath -> Bristol)
 - [x] Parallel (4 workers) + cached price lookups: AMS weekend search 244 s -> 53-95 s (2026-12-02)
-- [ ] Further speed: Explore still costs 20-60 s and decides nothing the route table can't; consider skipping it when the route table covers the origin
+- [x] Explore no longer sleeps a fixed 18 s per attempt: polls until the list is stable (~6-14 s), reloads at once on "Oops" (2026-12-07)
+- [x] Recently started routes (seasonal, e.g. AMS-Naples) get priced although they rank low on traffic; kept Explore for cheap low-frequency finds (2026-12-07)
 - [x] English city names for route-table airports (`CITY_NAMES` in `route_sources/adsb.py`), 2026-12-02; extend when odd names show up
 - [x] Filter-first round-trip search (fewer Google requests; 1 CPU parse-bound, more workers don't help), 2026-12-02
 - [ ] Affiliate links instead of Google Flights booking links (pick program: Travelpayouts / Skyscanner / Kiwi)

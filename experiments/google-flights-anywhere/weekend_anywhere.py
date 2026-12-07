@@ -341,10 +341,40 @@ def accept_google_consent(page: Page) -> None:
             continue
 
 
-def body_lines(page: Page, wait_ms: int) -> list[str]:
-    page.wait_for_timeout(wait_ms)
+def _read_body(page: Page) -> list[str]:
     text = page.locator("body").inner_text(timeout=15_000)
     return [line.strip() for line in text.splitlines() if line.strip()]
+
+
+EXPLORE_POLL_MS = 1_000
+EXPLORE_MIN_WAIT_MS = 4_000
+
+
+def body_lines(page: Page, wait_ms: int) -> list[str]:
+    """Read Explore once its destination list stops growing.
+
+    Used to sleep the full wait_ms (18 s) every time. Now it polls each second
+    and returns when the parsed destination count is unchanged for two polls,
+    or straight away on Google's "Oops" error page so the caller can reload.
+    wait_ms stays the upper bound.
+    """
+    started = time.monotonic()
+    previous, stable = -1, 0
+    lines: list[str] = []
+    while True:
+        page.wait_for_timeout(EXPLORE_POLL_MS)
+        elapsed_ms = (time.monotonic() - started) * 1000
+        try:
+            lines = _read_body(page)
+        except Exception:
+            lines = []
+        if any(line.startswith("Oops") for line in lines):
+            return lines
+        count = len(extract_results(lines, 200, "page"))
+        stable = stable + 1 if count == previous and count > 0 else 0
+        previous = count
+        if (stable >= 2 and elapsed_ms >= EXPLORE_MIN_WAIT_MS) or elapsed_ms >= wait_ms:
+            return lines
 
 
 def parse_price(raw: str) -> tuple[float, str] | None:
@@ -1261,7 +1291,12 @@ def load_route_source_candidates(
         origin_codes = CITY_AIRPORT_GROUPS.get(args.origin.upper())
 
         def get_routes(origin, limit):
-            return adsb_routes.get_routes(origin, limit=limit, origin_codes=origin_codes)
+            return adsb_routes.get_routes(
+                origin,
+                limit=limit,
+                origin_codes=origin_codes,
+                priced=args.route_source_detail_limit,
+            )
     elif args.route_source == "flightsfrom":
         label, get_routes = "FlightsFrom", flightsfrom_routes
     else:

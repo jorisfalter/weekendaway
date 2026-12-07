@@ -23,6 +23,7 @@ class RouteCandidate:
     duration_minutes: int | None = None
     airlines: list[str] | None = None
     weekly_flights: float | None = None
+    recent: bool = False  # route started within the last couple of weeks
 
 
 def cache_path(origin: str) -> Path:

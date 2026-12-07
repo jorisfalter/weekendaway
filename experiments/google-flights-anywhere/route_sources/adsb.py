@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import os
+from datetime import date, timedelta
 from functools import lru_cache
 from pathlib import Path
 
@@ -26,7 +27,7 @@ CITY_NAMES = {
     "KIR": "Kerry", "KRS": "Kristiansand", "LCA": "Larnaca", "LCG": "A Coruña",
     "LGA": "New York", "LPA": "Gran Canaria", "MAH": "Menorca", "MDE": "Medellín",
     "MLA": "Malta", "MLH": "Basel", "MLN": "Melilla", "MME": "Teesside",
-    "NLU": "Mexico City", "NUE": "Nuremberg", "OVD": "Asturias", "PBM": "Paramaribo",
+    "NAP": "Naples", "NLU": "Mexico City", "NUE": "Nuremberg", "OVD": "Asturias", "PBM": "Paramaribo",
     "PMI": "Palma de Mallorca", "PTY": "Panama City", "PUF": "Pau", "RMU": "Murcia",
     "RUN": "Réunion", "SAL": "San Salvador", "SID": "Sal", "SNA": "Orange County",
     "SPC": "La Palma", "SVQ": "Seville", "TFN": "Tenerife", "TFS": "Tenerife",
@@ -52,6 +53,29 @@ def load_table() -> dict:
     return _load(str(path), path.stat().st_mtime)
 
 
+# A route counts as recently started when its first sighting falls in the last
+# RECENT_DAYS of the window. Seasonal routes (AMS-Naples in December) then get
+# priced although they rank low on flight count. Requiring several days and a
+# scheduled airline (IATA code) filters one-off diversions and business jets.
+RECENT_DAYS = 14
+RECENT_MIN_DAYS_SEEN = 2
+RECENT_MAX = 8
+
+
+def _is_recent(routes: list[dict], airlines: dict, cutoff: str) -> bool:
+    if min(r["first_seen"] for r in routes) < cutoff:
+        return False
+    if max(r["days_seen"] for r in routes) < RECENT_MIN_DAYS_SEEN:
+        return False
+    if not any(r["confidence"] == "confirmed" for r in routes):
+        return False
+    return any(
+        count >= 2 and airlines.get(code, {}).get("iata")
+        for r in routes
+        for code, count in r["airlines"].items()
+    )
+
+
 def estimated_block_minutes(a: dict, b: dict) -> int:
     """Great-circle distance at ~800 km/h plus ~40 min taxi/climb/approach."""
     p1, p2 = math.radians(a["lat"]), math.radians(b["lat"])
@@ -61,14 +85,28 @@ def estimated_block_minutes(a: dict, b: dict) -> int:
     return int(round((km / 800 * 60 + 40) / 5) * 5)
 
 
-def get_routes(origin: str, limit: int = 80, origin_codes: list[str] | None = None) -> list[RouteCandidate]:
+def get_routes(
+    origin: str,
+    limit: int = 80,
+    origin_codes: list[str] | None = None,
+    priced: int = 0,
+) -> list[RouteCandidate]:
     """One candidate per destination city, busiest first.
+
+    With priced > 0, up to RECENT_MAX recently started routes are moved into
+    the first `priced` places, so the caller prices them too.
 
     A city served from several airports (London: LHR, LGW, LCY, ...) becomes
     one candidate whose destination_code lists those airports, busiest first.
     """
     table = load_table()
     airports, airlines = table["airports"], table.get("airlines", {})
+    window_end = (table.get("window") or {}).get("end")
+    recent_cutoff = (
+        (date.fromisoformat(window_end) - timedelta(days=RECENT_DAYS - 1)).isoformat()
+        if window_end
+        else "9999-12-31"
+    )
     wanted = {code.upper() for code in (origin_codes or [origin])}
     origin_icaos = {icao for icao, a in airports.items() if a.get("iata") in wanted or icao in wanted}
 
@@ -84,6 +122,8 @@ def get_routes(origin: str, limit: int = 80, origin_codes: list[str] | None = No
         else:
             current["flights"] += route["flights"]
             current["weekly_flights"] = round(current["weekly_flights"] + route["weekly_flights"], 1)
+            current["first_seen"] = min(current["first_seen"], route["first_seen"])
+            current["days_seen"] = max(current["days_seen"], route["days_seen"])
             if route["confidence"] == "confirmed":
                 current["confidence"] = "confirmed"
             for code, count in route["airlines"].items():
@@ -123,8 +163,15 @@ def get_routes(origin: str, limit: int = 80, origin_codes: list[str] | None = No
                     duration_minutes=estimated_block_minutes(origin_airport, airports[top["destination"]]),
                     airlines=names[:4],
                     weekly_flights=round(sum(r["weekly_flights"] for r in routes), 1),
+                    recent=_is_recent(routes, airlines, recent_cutoff),
                 ),
             )
         )
     candidates.sort(key=lambda item: (not item[0], -item[1]))
-    return [candidate for _confirmed, _flights, candidate in candidates[:limit]]
+    ordered = [candidate for _confirmed, _flights, candidate in candidates]
+    if priced > 0:
+        recent = [c for c in ordered[priced:] if c.recent][: min(RECENT_MAX, priced // 2)]
+        if recent:
+            rest = [c for c in ordered if c not in recent]
+            ordered = rest[: priced - len(recent)] + recent + rest[priced - len(recent):]
+    return ordered[:limit]
